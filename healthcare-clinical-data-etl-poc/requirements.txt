@@ -1,0 +1,50 @@
+# Core Data Engineering Libraries
+pyspark==3.5.0
+delta-spark==3.0.0
+pandas==2.1.4
+numpy==1.26.2
+pyarrow==14.0.1
+
+# Azure SDK
+azure-identity==1.15.0
+azure-storage-blob==12.19.0
+azure-keyvault-secrets==4.7.0
+azure-monitor-query==1.2.0
+databricks-cli==0.18.0
+
+# Data Quality & Validation
+great-expectations==0.18.8
+pydantic==2.5.2
+pandera==0.18.0
+
+# Healthcare Data Standards
+hl7apy==1.3.4
+fhirclient==4.1.0
+
+# Testing
+pytest==7.4.3
+pytest-cov==4.1.0
+pytest-mock==3.12.0
+moto==4.2.9
+
+# Code Quality
+black==23.12.1
+flake8==7.0.0
+pylint==3.0.3
+mypy==1.7.1
+
+# Utilities
+python-dotenv==1.0.0
+pyyaml==6.0.1
+loguru==0.7.2
+requests==2.31.0
+
+# Documentation
+mkdocs==1.5.3
+mkdocs-material==9.5.2
+
+# Scheduling & Orchestration
+prefect==2.14.11
+
+# Data Profiling
+ydata-profiling==4.6.3
