@@ -1,0 +1,289 @@
+name: Clinical Data ETL - CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.9"
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  RESOURCE_GROUP: "rg-nhs-clinical-data-dev"
+
+jobs:
+  code-quality:
+    name: Code Quality & Linting
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      - name: Cache pip packages
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install black flake8 pylint mypy
+      
+      - name: Run Black formatter check
+        run: black --check src/
+      
+      - name: Run Flake8 linter
+        run: flake8 src/ --max-line-length=100 --ignore=E203,W503
+      
+      - name: Run Pylint
+        run: pylint src/ --exit-zero
+      
+      - name: Run MyPy type checker
+        run: mypy src/ --ignore-missing-imports
+
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: code-quality
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov pytest-mock
+      
+      - name: Run unit tests
+        run: |
+          pytest src/tests/ \
+            --cov=src \
+            --cov-report=xml \
+            --cov-report=html \
+            --junitxml=test-results.xml
+      
+      - name: Upload test results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
+      
+      - name: Upload coverage reports
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./coverage.xml
+          flags: unittests
+          name: codecov-umbrella
+
+  security-scan:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    needs: code-quality
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Run Bandit security scan
+        run: |
+          pip install bandit
+          bandit -r src/ -f json -o bandit-report.json || true
+      
+      - name: Run Safety check for dependencies
+        run: |
+          pip install safety
+          safety check --json || true
+      
+      - name: Upload security reports
+        uses: actions/upload-artifact@v3
+        with:
+          name: security-reports
+          path: bandit-report.json
+
+  infrastructure-validation:
+    name: Terraform Validation
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: 1.5.0
+      
+      - name: Terraform Format Check
+        working-directory: infrastructure/terraform
+        run: terraform fmt -check -recursive
+      
+      - name: Terraform Init
+        working-directory: infrastructure/terraform
+        run: terraform init -backend=false
+      
+      - name: Terraform Validate
+        working-directory: infrastructure/terraform
+        run: terraform validate
+      
+      - name: Run tflint
+        uses: terraform-linters/setup-tflint@v3
+        with:
+          tflint_version: latest
+      
+      - name: TFLint
+        working-directory: infrastructure/terraform
+        run: tflint --init && tflint
+
+  build-and-package:
+    name: Build & Package
+    runs-on: ubuntu-latest
+    needs: [unit-tests, security-scan]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      - name: Build wheel package
+        run: |
+          pip install build
+          python -m build
+      
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: python-package
+          path: dist/
+
+  deploy-dev:
+    name: Deploy to DEV
+    runs-on: ubuntu-latest
+    needs: [build-and-package, infrastructure-validation]
+    if: github.ref == 'refs/heads/develop'
+    environment:
+      name: development
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      
+      - name: Deploy Infrastructure (Terraform)
+        working-directory: infrastructure/terraform
+        run: |
+          terraform init
+          terraform plan -var="environment=dev"
+          terraform apply -auto-approve -var="environment=dev"
+      
+      - name: Upload Python scripts to Databricks
+        uses: databricks/databricks-cli@v1
+        with:
+          databricks-token: ${{ secrets.DATABRICKS_TOKEN }}
+          databricks-host: ${{ secrets.DATABRICKS_HOST }}
+        run: |
+          databricks workspace import_dir src/ /Workspace/etl-pipeline/ --overwrite
+      
+      - name: Deploy ADF Pipeline
+        run: |
+          az datafactory pipeline create \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --factory-name adf-nhs-clinical-data-dev \
+            --name pl_clinical_data_medallion \
+            --pipeline @config/pipelines/adf_medallion_pipeline.json
+
+  deploy-prod:
+    name: Deploy to PROD
+    runs-on: ubuntu-latest
+    needs: [build-and-package, infrastructure-validation]
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: https://portal.azure.com
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS_PROD }}
+      
+      - name: Manual Approval Gate
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ github.TOKEN }}
+          approvers: data-platform-team
+          minimum-approvals: 2
+      
+      - name: Deploy Infrastructure (Terraform)
+        working-directory: infrastructure/terraform
+        run: |
+          terraform init
+          terraform plan -var="environment=prod"
+          terraform apply -auto-approve -var="environment=prod"
+      
+      - name: Upload Python scripts to Databricks
+        uses: databricks/databricks-cli@v1
+        with:
+          databricks-token: ${{ secrets.DATABRICKS_TOKEN_PROD }}
+          databricks-host: ${{ secrets.DATABRICKS_HOST_PROD }}
+        run: |
+          databricks workspace import_dir src/ /Workspace/etl-pipeline/ --overwrite
+      
+      - name: Deploy ADF Pipeline
+        run: |
+          az datafactory pipeline create \
+            --resource-group rg-nhs-clinical-data-prod \
+            --factory-name adf-nhs-clinical-data-prod \
+            --name pl_clinical_data_medallion \
+            --pipeline @config/pipelines/adf_medallion_pipeline.json
+      
+      - name: Run smoke tests
+        run: |
+          python deployment/scripts/smoke_tests.py
+
+  notify:
+    name: Notify Team
+    runs-on: ubuntu-latest
+    needs: [deploy-dev, deploy-prod]
+    if: always()
+    
+    steps:
+      - name: Send Slack notification
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          text: |
+            Deployment Status: ${{ job.status }}
+            Branch: ${{ github.ref }}
+            Commit: ${{ github.sha }}
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+        if: always()

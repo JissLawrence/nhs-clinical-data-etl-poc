@@ -1,0 +1,94 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+venv/
+ENV/
+env/
+.venv
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+crash.log
+override.tf
+override.tf.json
+
+# Azure
+*.PublishSettings
+.azure/
+
+# Secrets and credentials
+*.pem
+*.key
+secrets.yaml
+.env
+.env.local
+
+# Databricks
+.databricks/
+*.dbutils
+
+# Logs
+*.log
+logs/
+
+# Data files (don't commit data)
+*.csv
+*.parquet
+*.json
+*.xml
+data/
+*.db
+*.sqlite
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Compiled files
+*.pyc
+*.pyo
